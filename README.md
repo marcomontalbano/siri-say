@@ -56,6 +56,7 @@ siri-say --help
 | `--rate <0.0-1.0>` | speech rate. Default `0.48`, slightly under the system default. |
 | `--out <file>` | write to a file instead of speaking; `-` writes a WAV to stdout. |
 | `--play` | speak out loud, which is the default when `--out` is absent. |
+| `--queue` | wait for any currently speaking `siri-say` and earlier `--queue` calls to finish before speaking. Cannot be combined with `--out`. |
 | `--help` | usage and examples. |
 | `--version` | print the version. |
 | `--manage-voices` | open System Settings on Spoken Content, where more voices can be downloaded. macOS has no API to download a voice from the command line. |
@@ -90,6 +91,7 @@ siri-say --out - "Hello there" | ffmpeg -i - hello.mp3
 ```bash
 siri-say --list en | grep siri                         # English Siri voices
 siri-say --lang it "Ciao"                              # best Italian voice
+siri-say --queue "Build finished"                      # wait if another voice is speaking
 siri-say --voice com.apple.voice.super-compact.en-US.Samantha "Hello"
 siri-say --rate 0.3 "Slowly, now"                      # slower than normal
 siri-say --out notice.wav "The build has finished"     # lossless file
@@ -112,10 +114,11 @@ for the language code (e.g. `it`, `en`, `fr-FR`). Use the code of the language
 we're using. Keep it short, and never read out code, paths or secrets.
 
 Run it in the background with its output discarded, so the command returns right
-away instead of blocking until the speech ends:
+away instead of blocking until the speech ends. Add `--queue` so concurrent
+agents wait their turn instead of talking over each other:
 
 ```sh
-siri-say --lang en "The build has finished" >/dev/null 2>&1 &
+siri-say --queue --lang en "The build has finished" >/dev/null 2>&1 &
 ```
 ````
 
