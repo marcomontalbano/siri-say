@@ -15,9 +15,9 @@ Use `siri-say` to turn text into natural macOS speech (including Siri voices). R
 ## Invoke cleanly
 
 - **Auto-detect language by default:** omit `--lang` unless the user asks for a specific language or accent.
-- **Non-blocking live playback:** always pass `--queue` and run in the background with output discarded so you don't block and parallel agents don't talk over each other:
+- **Non-blocking live playback:** always pass `--queue` and run in the background so you don't block and parallel agents don't talk over each other:
   ```sh
-  siri-say --queue "The build has finished" >/dev/null 2>&1 &
+  siri-say --queue "The build has finished" &
   ```
 - **Multi-sentence or special-character text:** pipe through `stdin` with a single-quoted heredoc so shell quoting never breaks:
   ```sh
@@ -26,5 +26,4 @@ Use `siri-say` to turn text into natural macOS speech (including Siri voices). R
   EOF
   ```
 - **Voices:** run `siri-say --list [lang]` to inspect installed Siri and enhanced voices; pass `--voice <identifier>` only when the user asks for a specific voice.
-- **Sandboxed shells:** `siri-say` runs interpreted via `swift` and uses macOS speech/audio services, which shell sandboxes typically block (and `>/dev/null 2>&1 &` will silently hide the failure). Run it outside the sandbox when your environment sandboxes commands.
-- **Not installed:** if `siri-say` is missing, tell the user to install it (`brew install marcomontalbano/tap/siri-say`) rather than silently falling back to `say`.
+- **Not installed:** if `siri-say` is missing, tell the user it is not installed and point them to `https://github.com/marcomontalbano/siri-say#install` to install it, rather than silently falling back to `say`.
