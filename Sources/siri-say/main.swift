@@ -79,6 +79,7 @@ func usage(_ status: Int32 = 2) -> Never {
     \(option("--out", "<file>", "write the audio to a file instead of speaking it",
               ".m4a .aac .wav .aiff .caf, or - for a WAV on stdout"))
     \(option("--play", "", "speak out loud, the default when there is no --out"))
+    \(option("--queue", "", "wait for other siri-say instances to finish first"))
     \(option("--list", "[language]", "list the installed Siri, personal and enhanced voices",
               "filter by language prefix, e.g. en or it-IT"))
     \(option("--list --all", "", "also list the built-in, lower-quality voices"))
@@ -92,6 +93,7 @@ func usage(_ status: Int32 = 2) -> Never {
       \(me) \(opt("--list")) en | grep siri                         \(dim("# English Siri voices"))
       \(me) \(opt("--voice")) com.apple.voice.super-compact.en-US.Samantha "Hello"
       \(me) \(opt("--lang")) it "Ciao"                              \(dim("# best Italian voice"))
+      \(me) \(opt("--queue")) "Build finished"                      \(dim("# wait your turn"))
       \(me) \(opt("--rate")) 0.3 "Slowly, now"                      \(dim("# slower than normal"))
       \(me) \(opt("--out")) notice.wav "The build has finished"     \(dim("# lossless file"))
       \(me) \(opt("--out")) - "Hello" | ffmpeg -i - hello.mp3       \(dim("# MP3, via ffmpeg"))
@@ -530,8 +532,135 @@ func synthesize(text: String, voiceID: String?, rate: Float,
 
 func pump(while condition: () -> Bool, timeout: TimeInterval) {
     let deadline = Date().addingTimeInterval(timeout)
-    while condition() && Date() < deadline {
+    while condition() && interruptedSignal == 0 && Date() < deadline {
         RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+}
+
+// ---- queue --------------------------------------------------------------
+
+/// Per-user directory holding active-speaker and queue lockfiles.
+/// Uses `/tmp` rather than `$TMPDIR` so processes from different environments share one queue.
+let stateDirectory = "/tmp/siri-say-\(getuid())"
+let speakersDirectory = "\(stateDirectory)/speakers"
+let queueDirectory = "\(stateDirectory)/queue"
+
+/// Non-zero once SIGINT, SIGTERM, or SIGHUP arrives, so wait and playback loops can release lockfiles cleanly.
+var interruptedSignal: sig_atomic_t = 0
+
+/// Installs SIGINT, SIGTERM, and SIGHUP handlers that record the signal instead of terminating mid-cleanup.
+func installSignalHandlers() {
+    let handler: @convention(c) (Int32) -> Void = { sig in
+        interruptedSignal = sig
+    }
+    signal(SIGINT, handler)
+    signal(SIGTERM, handler)
+    signal(SIGHUP, handler)
+}
+
+/// Ensures `directory` exists with owner-only permissions.
+func ensureDirectory(_ directory: String) {
+    do {
+        try FileManager.default.createDirectory(
+            atPath: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+    } catch {
+        fail("could not create \(directory): \(error.localizedDescription)")
+    }
+}
+
+/// Monotonic, zero-padded lockfile name ordered by arrival time, with PID as tiebreaker.
+func nextLockName() -> String {
+    let nanoseconds = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    return String(format: "%020llu-%d", nanoseconds, getpid())
+}
+
+/// A lockfile held open with an exclusive advisory lock until released or process exit.
+final class LockFile {
+    let path: String
+    let name: String
+    private var fileDescriptor: Int32
+
+    private init(path: String, fileDescriptor: Int32) {
+        self.path = path
+        self.name = URL(fileURLWithPath: path).lastPathComponent
+        self.fileDescriptor = fileDescriptor
+    }
+
+    /// Atomically creates and locks a new file in `directory`.
+    /// Uses `O_EXLOCK` so no waiter can observe the file unlocked and mistake it for stale.
+    static func create(in directory: String, name: String) -> LockFile {
+        ensureDirectory(directory)
+        let path = "\(directory)/\(name)"
+        let fd = open(path, O_CREAT | O_EXCL | O_RDWR | O_EXLOCK | O_NONBLOCK, 0o600)
+        guard fd >= 0 else {
+            fail("could not create lockfile \(path): \(String(cString: strerror(errno)))")
+        }
+        return LockFile(path: path, fileDescriptor: fd)
+    }
+
+    /// Unlinks the file before closing so no waiter can mistake a closing file for a stale one.
+    func release() {
+        guard fileDescriptor >= 0 else { return }
+        unlink(path)
+        close(fileDescriptor)
+        fileDescriptor = -1
+    }
+
+    deinit {
+        release()
+    }
+}
+
+/// Returns true while another process holds the lock on `path`; removes the file if its owner died.
+func isLockAlive(at path: String) -> Bool {
+    let fd = open(path, O_RDWR | O_EXLOCK | O_NONBLOCK)
+    if fd >= 0 {
+        unlink(path)
+        close(fd)
+        return false
+    }
+    return errno == EWOULDBLOCK || errno == EAGAIN
+}
+
+/// Sorted filenames inside `directory`, or empty if the directory does not exist yet.
+func sortedEntries(in directory: String) -> [String] {
+    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
+        return []
+    }
+    return entries.sorted()
+}
+
+/// Returns true if any queued ticket ahead of `ticket` is still owned by a live process.
+func hasEarlierTicket(before ticket: LockFile) -> Bool {
+    for entry in sortedEntries(in: queueDirectory) {
+        if entry >= ticket.name { break }
+        if isLockAlive(at: "\(queueDirectory)/\(entry)") {
+            return true
+        }
+    }
+    return false
+}
+
+/// Returns true if any other `siri-say` process is currently speaking out loud.
+func hasActiveSpeaker() -> Bool {
+    for entry in sortedEntries(in: speakersDirectory) {
+        if isLockAlive(at: "\(speakersDirectory)/\(entry)") {
+            return true
+        }
+    }
+    return false
+}
+
+/// Blocks until `ticket` is at the head of the queue and no other `siri-say` is speaking.
+func waitForTurn(ticket: LockFile) {
+    while interruptedSignal == 0 {
+        if !hasEarlierTicket(before: ticket) && !hasActiveSpeaker() {
+            return
+        }
+        usleep(50_000)
     }
 }
 
@@ -542,12 +671,35 @@ final class PlaybackWatcher: NSObject, AVSpeechSynthesizerDelegate {
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { done = true }
 }
 
-func play(text: String, voiceID: String?, rate: Float) {
+func play(text: String, voiceID: String?, rate: Float, queued: Bool) {
+    let speechUtterance = utterance(text, voiceID, rate)
+    installSignalHandlers()
+
+    let ticket = queued ? LockFile.create(in: queueDirectory, name: nextLockName()) : nil
+    if let ticket {
+        waitForTurn(ticket: ticket)
+        if interruptedSignal != 0 {
+            ticket.release()
+            exit(128 + interruptedSignal)
+        }
+    }
+
+    let speaker = LockFile.create(in: speakersDirectory, name: nextLockName())
     let synth = AVSpeechSynthesizer()
     let watcher = PlaybackWatcher()
     synth.delegate = watcher
-    synth.speak(utterance(text, voiceID, rate))
+    synth.speak(speechUtterance)
     pump(while: { !watcher.done }, timeout: 300)
+
+    if interruptedSignal != 0 {
+        synth.stopSpeaking(at: .immediate)
+    }
+    speaker.release()
+    ticket?.release()
+
+    if interruptedSignal != 0 {
+        exit(128 + interruptedSignal)
+    }
 }
 
 // ---- arguments ----------------------------------------------------------
@@ -581,6 +733,7 @@ var languageCode: String?   // set by --lang, resolved to voiceID after parsing
 var rate = DEFAULT_RATE
 var out: String?
 var spoken = false   // implied when no --out is given
+var queued = false
 var text: String?
 
 while !args.isEmpty {
@@ -601,6 +754,8 @@ while !args.isEmpty {
         rate = r
     case "--play":
         spoken = true
+    case "--queue":
+        queued = true
     case "-h", "--help": usage(0)
     default:
         // Anything else starting with "-" is a typo or an option this version
@@ -624,13 +779,14 @@ guard var text else { usage() }
 text = text.trimmingCharacters(in: .whitespacesAndNewlines)
 if text.isEmpty { fail("no text to speak") }
 if spoken && out != nil { fail("--play and --out are mutually exclusive") }
+if queued && out != nil { fail("--queue and --out are mutually exclusive") }
 if let languageCode {
     if voiceID != nil { fail("--voice and --lang are mutually exclusive") }
     voiceID = voiceForLanguage(languageCode)
 }
 
 if out == nil {
-    play(text: text, voiceID: voiceID, rate: rate)
+    play(text: text, voiceID: voiceID, rate: rate, queued: queued)
     exit(0)
 }
 
