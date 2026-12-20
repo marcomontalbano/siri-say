@@ -4,3 +4,6 @@ Package.resolved
 
 # macOS
 .DS_Store
+
+# Agent skills (local testing)
+.agents/
