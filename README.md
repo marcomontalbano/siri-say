@@ -51,8 +51,8 @@ siri-say --help
 |---|---|
 | `--list [prefix]` | list the installed Siri voices, your Personal Voice and the enhanced ones downloaded from System Settings, one per line as `language  identifier  name  quality`, Siri voices marked `[siri]`. Filter by language prefix, e.g. `--list en`. Piped, it prints only the voice lines. |
 | `--list --all` | also list the built-in, lower-quality voices: compact, legacy, novelty and the robotic Eloquence ones. |
-| `--lang <code>` | speak with the best installed voice for a language, e.g. `it` or `en-GB`: Siri first, then enhanced, then the rest. Among equals, the voice set in System Settings for that language wins. Cannot be combined with `--voice`. |
-| `--voice <id>` | voice **identifier** from `--list`. Display names such as `"Voce 2"` do not resolve. Defaults to the system voice, the one set in System Settings > Accessibility > Spoken Content for your current language. |
+| `--lang <code>` | override the auto-detected language and speak with the best installed voice for `<code>`, e.g. `it` or `en-GB`: Siri first, then enhanced, then the rest. Among equals, the voice set in System Settings for that language wins. Cannot be combined with `--voice`. |
+| `--voice <id>` | voice **identifier** from `--list`. Display names such as `"Voce 2"` do not resolve. By default, `siri-say` detects the language of the text and picks the best installed voice for it, falling back to the system voice when unsure. |
 | `--rate <0.0-1.0>` | speech rate. Default `0.48`, slightly under the system default. |
 | `--out <file>` | write to a file instead of speaking; `-` writes a WAV to stdout. |
 | `--play` | speak out loud, which is the default when `--out` is absent. |
@@ -102,23 +102,24 @@ git log -1 --pretty=%s | siri-say                      # speak the last commit
 
 ### Use from AI agents
 
-`--lang` lets an agent speak without knowing which voices are installed: it only
-needs the language of the conversation. Paste this into your `AGENTS.md`, and
-adapt it freely to how you work:
+`siri-say` automatically detects the language of the text and picks the best
+installed voice for it, so an agent does not need to know which voices are
+installed or pass a language code (though `--lang <code>` can still override it).
+Paste this into your `AGENTS.md`, and adapt it freely to how you work:
 
 ````markdown
 ## Voice
 
-`siri-say --lang <code> "text"` speaks text aloud, with the best installed voice
-for the language code (e.g. `it`, `en`, `fr-FR`). Use the code of the language
-we're using. Keep it short, and never read out code, paths or secrets.
+`siri-say "text"` speaks text aloud, automatically detecting the language and
+picking the best installed voice (pass `--lang <code>` such as `it`, `en`, or
+`fr-FR` to override). Keep it short, and never read out code, paths or secrets.
 
 Run it in the background with its output discarded, so the command returns right
 away instead of blocking until the speech ends. Add `--queue` so concurrent
 agents wait their turn instead of talking over each other:
 
 ```sh
-siri-say --queue --lang en "The build has finished" >/dev/null 2>&1 &
+siri-say --queue "The build has finished" >/dev/null 2>&1 &
 ```
 ````
 
