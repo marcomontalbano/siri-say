@@ -14,9 +14,11 @@
 
 import AVFoundation
 import Foundation
+import NaturalLanguage
 
 let VERSION = "0.4.0"
 let DEFAULT_RATE: Float = 0.48
+let AUTO_DETECT_CONFIDENCE = 0.5
 
 func fail(_ msg: String) -> Never {
     FileHandle.standardError.write(Data((msg + "\n").utf8))
@@ -70,9 +72,9 @@ func usage(_ status: Int32 = 2) -> Never {
 
     \(heading("options:"))
     \(option("--voice", "<identifier>", "voice to speak with, see --list",
-              dim("default: the system voice, currently"),
-              dim(systemVoice().identifier)))
-    \(option("--lang", "<code>", "speak with the best installed voice for a language,",
+              dim("default: best voice for the detected language,"),
+              dim("falling back to \(systemVoice().identifier)")))
+    \(option("--lang", "<code>", "override detected language with the best installed voice,",
               "Siri first, e.g. it or en-GB"))
     \(option("--rate", "<0.0-1.0>", "speaking speed: 0.0 slowest, 0.5 normal, 1.0 fastest",
               dim("default: \(DEFAULT_RATE)")))
@@ -381,7 +383,7 @@ func resolveVoice(_ id: String) -> AVSpeechSynthesisVoice {
 /// first, then enhanced, then the rest, in the `--list` group order. Within the
 /// best group, voices from the language's main region win (`fr` means fr-FR, not
 /// fr-CA), and among those the voice set in System Settings for the language.
-func voiceForLanguage(_ code: String) -> String {
+func bestVoice(forLanguage code: String) -> String? {
     let candidates = AVSpeechSynthesisVoice.speechVoices()
         .filter { $0.language.lowercased().hasPrefix(code.lowercased()) }
         // Speaking in the user's own voice takes an explicit --voice.
@@ -391,10 +393,7 @@ func voiceForLanguage(_ code: String) -> String {
     guard let bestGroup = VoiceGroup.allCases.first(where: { group in
         candidates.contains { VoiceGroup($0) == group }
     }) else {
-        fail("""
-        no voice installed for \(code)
-        run `siri-say --manage-voices` to download one
-        """)
+        return nil
     }
     // The likely region from Unicode CLDR: `fr` -> FR, `en` -> US, `pt` -> BR.
     let mainRegion = Locale(identifier: Locale.Language(identifier: code).maximalIdentifier)
@@ -410,6 +409,59 @@ func voiceForLanguage(_ code: String) -> String {
         ?? bestVoices.first { $0.identifier == settingsVoice }
         ?? bestVoices[0]
     return preferred.identifier
+}
+
+func voiceForLanguage(_ code: String) -> String {
+    guard let voiceID = bestVoice(forLanguage: code) else {
+        fail("""
+        no voice installed for \(code)
+        run `siri-say --manage-voices` to download one
+        """)
+    }
+    return voiceID
+}
+
+/// Maps an AVSpeechSynthesisVoice BCP-47 tag (e.g. `it-IT`, `zh-CN`) to the
+/// corresponding `NLLanguage` used by `NLLanguageRecognizer`.
+func nlLanguage(forVoiceLanguage code: String) -> NLLanguage? {
+    let maximal = Locale.Language(identifier: Locale.Language(identifier: code).maximalIdentifier)
+    guard let base = maximal.languageCode?.identifier else { return nil }
+    if base == "zh" {
+        return maximal.script == .hanTraditional ? .traditionalChinese : .simplifiedChinese
+    }
+    return NLLanguage(rawValue: base)
+}
+
+/// Maps a detected `NLLanguage` back to a prefix understood by `bestVoice(forLanguage:)`.
+func voiceLanguageCode(for language: NLLanguage) -> String {
+    switch language {
+    case .simplifiedChinese: return "zh-CN"
+    case .traditionalChinese: return "zh-TW"
+    default: return language.rawValue
+    }
+}
+
+/// Detects the language of `text` among languages with installed voices, returning
+/// the best voice for it when confidence is high enough, or nil to fall back to
+/// the system voice.
+func detectVoice(for text: String) -> String? {
+    let speakableLanguages = Set(
+        AVSpeechSynthesisVoice.speechVoices()
+            .filter { !isPersonal($0) }
+            .compactMap { nlLanguage(forVoiceLanguage: $0.language) }
+    )
+    guard !speakableLanguages.isEmpty else { return nil }
+
+    let recognizer = NLLanguageRecognizer()
+    recognizer.languageConstraints = Array(speakableLanguages)
+    recognizer.processString(text)
+
+    guard let (language, confidence) = recognizer.languageHypotheses(withMaximum: 1).first,
+          language != .undetermined,
+          confidence >= AUTO_DETECT_CONFIDENCE else {
+        return nil
+    }
+    return bestVoice(forLanguage: voiceLanguageCode(for: language))
 }
 
 /// Open System Settings on Spoken Content, where voices are downloaded: macOS
@@ -783,6 +835,8 @@ if queued && out != nil { fail("--queue and --out are mutually exclusive") }
 if let languageCode {
     if voiceID != nil { fail("--voice and --lang are mutually exclusive") }
     voiceID = voiceForLanguage(languageCode)
+} else if voiceID == nil {
+    voiceID = detectVoice(for: text)
 }
 
 if out == nil {
