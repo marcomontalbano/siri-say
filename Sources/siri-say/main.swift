@@ -16,7 +16,7 @@ import AVFoundation
 import Foundation
 import NaturalLanguage
 
-let VERSION = "0.4.0"
+let VERSION = "0.5.0"
 let DEFAULT_RATE: Float = 0.48
 let AUTO_DETECT_CONFIDENCE = 0.5
 
