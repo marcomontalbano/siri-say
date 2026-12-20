@@ -11,6 +11,10 @@
 // Output format follows the extension: .m4a/.aac (AAC), .wav/.aiff (PCM),
 // .caf (the synthesiser's own format). MP3 is not supported, since macOS has no
 // MP3 encoder. `--out -` writes a WAV to stdout.
+//
+// Why this runs interpreted as a single file: macOS only exposes Siri voices to
+// Apple-signed processes (here, `swift-frontend`). A compiled `swift build`
+// binary receives a filtered voice list without them.
 
 import AVFoundation
 import Foundation

@@ -9,6 +9,9 @@ Speak text from the command line with any voice installed on macOS, **including 
 Siri voices**, either out loud or straight to an audio file. The built-in `say`
 command cannot use the Siri voices; `siri-say` can.
 
+It also ships an [agent skill](#use-from-ai-agents) so AI coding agents can speak alerts or save
+voice memos for you.
+
 ![siri-say --help](./help.svg)
 
 ## Install
@@ -102,26 +105,23 @@ git log -1 --pretty=%s | siri-say                      # speak the last commit
 
 ### Use from AI agents
 
-`siri-say` automatically detects the language of the text and picks the best
-installed voice for it, so an agent does not need to know which voices are
-installed or pass a language code (though `--lang <code>` can still override it).
-Paste this into your `AGENTS.md`, and adapt it freely to how you work:
+Install the bundled [agent skill](./skills/siri-say/SKILL.md) (works with Claude
+Code, Codex, Cursor, Antigravity, and other Agent Skills–compatible tools):
 
-````markdown
-## Voice
-
-`siri-say "text"` speaks text aloud, automatically detecting the language and
-picking the best installed voice (pass `--lang <code>` such as `it`, `en`, or
-`fr-FR` to override). Keep it short, and never read out code, paths or secrets.
-
-Run it in the background with its output discarded, so the command returns right
-away instead of blocking until the speech ends. Add `--queue` so concurrent
-agents wait their turn instead of talking over each other:
-
-```sh
-siri-say --queue "The build has finished" >/dev/null 2>&1 &
+```bash
+npx skills add marcomontalbano/siri-say
 ```
-````
+
+The skill loads on demand when you ask an agent to speak aloud, save a voice
+memo, or list voices, and teaches it to write for the ear, run `--queue` in the
+background, and rely on auto language detection.
+
+If you also want proactive spoken updates when a long task finishes or needs
+your input, add a line to your `AGENTS.md`:
+
+```markdown
+When a long task finishes or you need my input, use the `siri-say` skill to announce it briefly.
+```
 
 ## How it works
 
